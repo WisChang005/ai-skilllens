@@ -5,7 +5,7 @@ SkillLens is a local-first, read-only inventory of installed coding-agent skills
 ## Run
 
 ```bash
-uvx --from . skilllens scan --all
+uvx --from git+https://github.com/WisChang005/ai-skilllens@main skilllens scan --all
 python -m skilllens scan --json --redact-paths
 ```
 
@@ -76,8 +76,8 @@ See [docs/format-notes.md](docs/format-notes.md) for supported local formats and
 python -m unittest discover -v
 ```
 
-The CI workflow also builds a dependency-free wheel for Python 3.10 through 3.13. Release verification can run from a tagged Git revision:
+The CI workflow also builds a dependency-free wheel for Python 3.10 through 3.13. The current public tool can run directly from GitHub:
 
 ```bash
-uvx --from git+https://github.com/<org>/skilllens@v0.1.0 skilllens scan --all --redact-paths
+uvx --from git+https://github.com/WisChang005/ai-skilllens@main skilllens scan --all --redact-paths
 ```
