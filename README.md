@@ -47,6 +47,8 @@ skilllens duplicates --redact-paths
 
 `scan --json` includes `profiles`, `installations`, `usage`, aggregate `summaries`, per-installation summaries, `profile_comparison`, `duplicates`, and `warnings`. Usage evidence is counted only for explicit structured skill events or slash commands supported by an agent adapter.
 
+The default console scan is intentionally concise: it shows a summary card, profile comparison, the top observed skills, an unobserved count, duplicate groups, and diagnostics. Use `skilllens skills` when you need the complete installation list.
+
 ## Commands
 
 ```text

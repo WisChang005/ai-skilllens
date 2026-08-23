@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from skilllens.cli import main
 from skilllens.models import ScanResult, SkillInstallation
-from skilllens.report import result_dict, write_csv
+from skilllens.report import result_dict, terminal, write_csv
 from skilllens.scanner import duplicate_groups, scan, summaries, unused_summaries
 
 
@@ -47,6 +47,10 @@ class SkillLensTest(unittest.TestCase):
             self.assertEqual(len(payload["installations"]), 3)
             self.assertTrue(all(item["path"].startswith("~/") for item in payload["installations"]))
             self.assertEqual(payload["usage"][0]["source"], "~/.codex/history.jsonl")
+            console = terminal(result, redact_paths=True, home=home)
+            self.assertIn("SkillLens · local scan", console)
+            self.assertIn("TOP OBSERVED SKILLS", console)
+            self.assertIn("PROFILE", console)
 
     def test_empty_profile_csv_and_warning_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

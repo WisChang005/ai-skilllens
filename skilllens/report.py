@@ -4,8 +4,8 @@ import csv
 import json
 import os
 import re
-from collections import Counter
 from pathlib import Path
+from textwrap import wrap
 from typing import TextIO
 
 from .models import ScanResult
@@ -179,29 +179,107 @@ def write_csv(result: ScanResult, destination: str | os.PathLike[str], **kwargs:
             })
 
 
+def _table(headers: tuple[str, ...], rows: list[tuple[object, ...]]) -> str:
+    values = [headers, *rows]
+    widths = [max(len(str(row[index])) for row in values) for index in range(len(headers))]
+
+    def border(left: str, junction: str, right: str, fill: str = "─") -> str:
+        return left + junction.join(fill * (width + 2) for width in widths) + right
+
+    def row(values: tuple[object, ...]) -> str:
+        return "│ " + " │ ".join(str(value).ljust(widths[index]) for index, value in enumerate(values)) + " │"
+
+    return "\n".join([
+        border("┌", "┬", "┐"),
+        row(headers),
+        border("├", "┼", "┤"),
+        *(row(tuple(item)) for item in rows),
+        border("└", "┴", "┘"),
+    ])
+
+
 def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.PathLike[str] | None = None) -> str:
     data = result_dict(result, redact_paths, home)
-    profile_counts = Counter(f"{item['agent']}/{item['profile']}" for item in data["installations"])
+    summaries = data["summaries"]
+    observed = sorted(
+        (item for item in summaries if item["observed_calls"]),
+        key=lambda item: (-item["observed_calls"], item["skill_name"].casefold()),
+    )
+    unobserved = sorted(
+        (item["skill_name"] for item in summaries if not item["observed_calls"]),
+        key=str.casefold,
+    )
     lines = [
-        "SkillLens scan",
-        f"Profiles: {len(data['profiles'])} | Skills: {len(data['installations'])} | Usage evidence: {len(data['usage'])} | Warnings: {len(data['warnings'])}",
+        "╭──────────────────────────────────────────────────────────╮",
+        "│ SkillLens · local scan                                   │",
+        "╰──────────────────────────────────────────────────────────╯",
         "",
-        "Inventory",
-    ]
-    if profile_counts:
-        lines.extend(f"  {key}: {value} skill(s)" for key, value in sorted(profile_counts.items()))
-    else:
-        lines.append("  No supported agent profiles detected.")
-    if data["summaries"]:
-        ranked = sorted(data["summaries"], key=lambda item: (-item["observed_calls"], item["skill_name"].casefold()))
-        lines.extend([
-            "",
-            "Skills (ranked by observed calls)",
-            *[
-                f"  {item['skill_name']} - {item['observed_calls']} call(s) - {item['status']} [{item['confidence']}]"
-                for item in ranked
+        "SUMMARY",
+        _table(
+            ("Metric", "Value"),
+            [
+                ("Profiles", len(data["profiles"])),
+                ("Installed skills", len(data["installations"])),
+                ("Observed calls", len(data["usage"])),
+                ("Observed skills", len(observed)),
+                ("Duplicates", len(data["duplicates"])),
+                ("Warnings", len(data["warnings"])),
             ],
-        ])
+        ),
+    ]
+
+    profiles = data["profile_comparison"]
+    lines.extend(["", "PROFILES"])
+    if profiles:
+        lines.append(_table(
+            ("Agent", "Profile", "Skills", "Calls", "Observed"),
+            [
+                (item["agent"], item["profile"], item["installed_skills"], item["observed_calls"], item["observed_skills"])
+                for item in profiles
+            ],
+        ))
+    else:
+        lines.append("  No supported profiles detected.")
+
+    lines.extend(["", "TOP OBSERVED SKILLS"])
+    if observed:
+        lines.append(_table(
+            ("#", "Skill", "Calls", "Confidence"),
+            [
+                (index, item["skill_name"], item["observed_calls"], item["confidence"])
+                for index, item in enumerate(observed[:10], 1)
+            ],
+        ))
+        if len(observed) > 10:
+            lines.append(f"  + {len(observed) - 10} more observed skill(s)")
+    else:
+        lines.append("  No defensible usage evidence observed.")
+
+    lines.extend(["", "UNOBSERVED"])
+    if unobserved:
+        lines.append(f"  {len(unobserved)} skill(s) have no defensible usage evidence.")
+        for chunk in wrap(", ".join(unobserved[:12]), width=88):
+            lines.append(f"  {chunk}")
+        if len(unobserved) > 12:
+            lines.append(f"  + {len(unobserved) - 12} more")
+    else:
+        lines.append("  Every installed skill has observed evidence.")
+
+    if data["duplicates"]:
+        lines.extend(["", "DUPLICATES"])
+        lines.append(_table(
+            ("Kind", "Skills", "Locations"),
+            [
+                (group["kind"], ", ".join(group["skill_names"]), len(group["locations"]))
+                for group in data["duplicates"][:8]
+            ],
+        ))
+        if len(data["duplicates"]) > 8:
+            lines.append(f"  + {len(data['duplicates']) - 8} more duplicate group(s)")
+
+    lines.extend(["", "DIAGNOSTICS"])
     if data["warnings"]:
-        lines.extend(["", "Diagnostics", *[f"  {warning}" for warning in data["warnings"]]])
+        lines.extend(f"  ! {warning}" for warning in data["warnings"])
+    else:
+        lines.append("  ✓ No warnings")
     return "\n".join(lines)
