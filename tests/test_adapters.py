@@ -1,0 +1,31 @@
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from skilllens.scanner import scan
+
+
+class AdapterFixtureTest(unittest.TestCase):
+    def test_all_agent_fixture_formats(self) -> None:
+        fixtures = Path(__file__).parent / "fixtures"
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            shutil.copytree(fixtures / "codex", home / ".codex")
+            shutil.copytree(fixtures / "claude", home / ".claude")
+            (home / ".config").mkdir()
+            shutil.copytree(fixtures / "antigravity", home / ".config" / "antigravity")
+
+            result = scan(home=home)
+            self.assertEqual({item.agent for item in result.profiles}, {"codex", "claude", "antigravity"})
+            self.assertEqual({item.skill_name for item in result.installations}, {"review", "docs", "diagram"})
+            self.assertEqual(len(result.usage), 4)
+            self.assertTrue(any("unsupported history" in warning for warning in result.warnings))
+            self.assertEqual(
+                {item.agent for item in result.usage},
+                {"codex", "claude", "antigravity"},
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

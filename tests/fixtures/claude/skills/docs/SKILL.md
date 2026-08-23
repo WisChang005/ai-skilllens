@@ -1,0 +1,7 @@
+---
+name: docs
+version: 2.0.0
+description: Update documentation.
+---
+
+# Docs

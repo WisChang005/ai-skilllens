@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from collections import defaultdict
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Iterable
+
+from .adapters import adapter_for
+from .models import AgentProfile, InstallationSummary, ScanResult, SkillInstallation, SkillSummary, UsageEvidence
+
+SUPPORTED_AGENTS = ("codex", "claude", "antigravity")
+
+
+def _profile_name(agent: str, root: Path) -> str:
+    if root.name in {f".{agent}", agent} or (root.name == agent and root.parent.name == ".config"):
+        return "default"
+    return root.name.removeprefix(f".{agent}-") or "default"
+
+
+def _candidate_roots(home: Path, agent: str) -> list[Path]:
+    if agent == "antigravity":
+        defaults = [home / ".antigravity", home / ".config" / "antigravity"]
+        candidates = defaults + sorted(home.glob(".antigravity-*"))
+    else:
+        defaults = [home / f".{agent}"]
+        candidates = defaults + sorted(home.glob(f".{agent}-*"))
+    return [
+        path
+        for path in candidates
+        if path.is_dir()
+        and (path in defaults or any((path / marker).exists() for marker in ("skills", "custom-skills", "history.jsonl", "sessions")))
+    ]
+
+
+def _skill_roots(root: Path) -> Iterable[Path]:
+    candidates = [root / "skills", root / "custom-skills"]
+    plugins = root / "plugins"
+    if plugins.is_dir():
+        try:
+            candidates.extend(plugin / "skills" for plugin in sorted(plugins.iterdir()))
+        except OSError:
+            pass
+
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved not in seen:
+            seen.add(resolved)
+            yield candidate
+
+
+def _frontmatter(data: bytes) -> dict[str, str]:
+    text = data[:65536].decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+
+    fields: dict[str, str] = {}
+    for line in lines[1:64]:
+        stripped = line.strip()
+        if stripped == "---":
+            break
+        key, separator, value = line.partition(":")
+        if not separator:
+            continue
+        key = key.strip()
+        if key not in {"name", "version", "description"}:
+            continue
+        fields[key] = value.strip().strip("'\"")
+    return fields
+
+
+def _version(root: Path) -> str | None:
+    version_file = root / "version.json"
+    try:
+        value = json.loads(version_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    return str(value["version"]) if isinstance(value, dict) and value.get("version") else None
+
+
+def _discover_skills(
+    profile: AgentProfile, result: ScanResult
+) -> None:
+    for skills_root in _skill_roots(Path(profile.root_path)):
+        try:
+            entries = sorted(skills_root.iterdir())
+        except OSError as exc:
+            result.warnings.append(f"inaccessible skills directory {skills_root}: {exc}")
+            continue
+
+        for skill_dir in entries:
+            if not skill_dir.is_dir() or not (skill_dir / "SKILL.md").is_file():
+                continue
+            skill_file = skill_dir / "SKILL.md"
+            try:
+                data = skill_file.read_bytes()
+            except OSError as exc:
+                result.warnings.append(f"inaccessible skill {skill_file}: {exc}")
+                continue
+
+            metadata = _frontmatter(data)
+            result.installations.append(
+                SkillInstallation(
+                    skill_name=metadata.get("name") or skill_dir.name,
+                    path=str(skill_dir),
+                    agent=profile.agent,
+                    profile=profile.profile,
+                    version=metadata.get("version"),
+                    content_hash=hashlib.sha256(data).hexdigest()[:16],
+                    metadata=metadata,
+                )
+            )
+
+
+def _discover_usage(profile: AgentProfile, result: ScanResult) -> None:
+    known = {
+        item.skill_name.casefold(): item.skill_name
+        for item in result.installations
+        if item.agent == profile.agent and item.profile == profile.profile
+    }
+    if not known:
+        return
+
+    adapter_result = adapter_for(profile.agent).collect(profile, known)
+    result.usage.extend(adapter_result.evidence)
+    result.warnings.extend(adapter_result.warnings)
+
+
+def scan(
+    home: str | os.PathLike[str] | None = None,
+    agent: str | None = None,
+    profile: str | None = None,
+) -> ScanResult:
+    """Inventory installed skills without reading session bodies or modifying files."""
+    home_path = Path(home or os.environ.get("HOME", Path.home())).expanduser()
+    agents = (agent,) if agent else SUPPORTED_AGENTS
+    result = ScanResult()
+
+    for agent_name in agents:
+        if agent_name not in SUPPORTED_AGENTS:
+            raise ValueError(f"unsupported agent: {agent_name}")
+        for root in _candidate_roots(home_path, agent_name):
+            profile_name = _profile_name(agent_name, root)
+            if profile and profile_name != profile:
+                continue
+            agent_profile = AgentProfile(
+                agent=agent_name,
+                profile=profile_name,
+                root_path=str(root),
+                detected_version=_version(root),
+                platform=platform.system().lower(),
+            )
+            result.profiles.append(agent_profile)
+            _discover_skills(agent_profile, result)
+            _discover_usage(agent_profile, result)
+
+    result.installations.sort(key=lambda item: (item.skill_name.casefold(), item.agent, item.profile))
+    return result
+
+
+def summaries(result: ScanResult) -> list[SkillSummary]:
+    installations: dict[str, list[SkillInstallation]] = {}
+    evidence: dict[str, list[UsageEvidence]] = {}
+    for item in result.installations:
+        installations.setdefault(item.skill_name.casefold(), []).append(item)
+    for item in result.usage:
+        evidence.setdefault(item.skill_name.casefold(), []).append(item)
+
+    output: list[SkillSummary] = []
+    for key, items in installations.items():
+        events = sorted(evidence.get(key, []), key=lambda item: item.timestamp)
+        locations = [f"{item.agent}/{item.profile}:{item.path}" for item in items]
+        confidence = max(
+            (event.confidence for event in events),
+            key={"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}.get,
+            default="UNKNOWN",
+        )
+        output.append(
+            SkillSummary(
+                skill_name=items[0].skill_name,
+                observed_calls=len(events),
+                first_seen=events[0].timestamp if events else None,
+                last_seen=events[-1].timestamp if events else None,
+                confidence=confidence,
+                status=("Observed" if events else "Never observed (insufficient evidence)"),
+                duplicate_locations=locations if len(locations) > 1 else [],
+            )
+        )
+    return sorted(output, key=lambda item: item.skill_name.casefold())
+
+
+def duplicate_groups(result: ScanResult) -> list[dict[str, object]]:
+    by_name: dict[str, list[SkillInstallation]] = defaultdict(list)
+    by_hash: dict[str, list[SkillInstallation]] = defaultdict(list)
+    for item in result.installations:
+        by_name[item.skill_name.casefold()].append(item)
+        if item.content_hash:
+            by_hash[item.content_hash].append(item)
+
+    groups: list[dict[str, object]] = []
+    for items in by_name.values():
+        if len(items) > 1:
+            groups.append({
+                "kind": "same-name",
+                "skill_names": sorted({item.skill_name for item in items}),
+                "content_hashes": sorted({item.content_hash for item in items if item.content_hash}),
+                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
+            })
+    for content_hash, items in by_hash.items():
+        if len(items) > 1 and len({item.skill_name.casefold() for item in items}) > 1:
+            groups.append({
+                "kind": "same-content",
+                "skill_names": sorted({item.skill_name for item in items}),
+                "content_hashes": [content_hash],
+                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
+            })
+    names = sorted(by_name)
+    for index, left in enumerate(names):
+        for right in names[index + 1:]:
+            left_key = left.replace("-", "").replace("_", "")
+            right_key = right.replace("-", "").replace("_", "")
+            if SequenceMatcher(None, left_key, right_key).ratio() < 0.9:
+                continue
+            items = by_name[left] + by_name[right]
+            groups.append({
+                "kind": "similar-name",
+                "skill_names": sorted({item.skill_name for item in items}),
+                "content_hashes": sorted({item.content_hash for item in items if item.content_hash}),
+                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
+            })
+    return sorted(groups, key=lambda item: (str(item["kind"]), str(item["skill_names"])))
+
+
+def installation_summaries(
+    result: ScanResult,
+    days: int | None = None,
+    now: datetime | None = None,
+) -> list[InstallationSummary]:
+    if days is not None and days < 0:
+        raise ValueError("days must be non-negative")
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days) if days is not None else None
+    by_location: dict[tuple[str, str, str], list[UsageEvidence]] = defaultdict(list)
+    for event in result.usage:
+        by_location[(event.skill_name.casefold(), event.agent, event.profile)].append(event)
+
+    output: list[InstallationSummary] = []
+    confidence_order = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
+    for installation in result.installations:
+        events = sorted(
+            by_location[(installation.skill_name.casefold(), installation.agent, installation.profile)],
+            key=lambda item: item.timestamp,
+        )
+        last_seen = events[-1].timestamp if events else None
+        status = "Never observed (insufficient evidence)"
+        if events:
+            status = "Observed"
+            if cutoff is not None:
+                parsed = datetime.fromisoformat(last_seen)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                status = f"Not observed in last {days} days" if parsed < cutoff else "Observed recently"
+        output.append(
+            InstallationSummary(
+                skill_name=installation.skill_name,
+                path=installation.path,
+                agent=installation.agent,
+                profile=installation.profile,
+                observed_calls=len(events),
+                first_seen=events[0].timestamp if events else None,
+                last_seen=last_seen,
+                confidence=max((event.confidence for event in events), key=confidence_order.get, default="UNKNOWN"),
+                status=status,
+            )
+        )
+    return sorted(output, key=lambda item: (item.skill_name.casefold(), item.agent, item.profile))
+
+
+def unused_summaries(
+    result: ScanResult,
+    days: int,
+    now: datetime | None = None,
+) -> list[SkillSummary]:
+    if days < 0:
+        raise ValueError("days must be non-negative")
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    output: list[SkillSummary] = []
+    for item in summaries(result):
+        if not item.last_seen:
+            output.append(item)
+            continue
+        try:
+            last_seen = datetime.fromisoformat(item.last_seen)
+        except ValueError:
+            output.append(item)
+            continue
+        if last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        if last_seen < cutoff:
+            output.append(replace(item, status=f"Not observed in last {days} days"))
+        else:
+            output.append(replace(item, status="Observed recently"))
+    return output
