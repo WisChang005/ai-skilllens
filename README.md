@@ -46,6 +46,7 @@ SUMMARY
 │ Installed skills │ 42    │
 │ Observed calls   │ 18    │
 │ Observed skills  │ 7     │
+│ Shared locations │ 4     │
 │ Duplicates       │ 5     │
 │ Warnings         │ 0     │
 └──────────────────┴───────┘
@@ -85,6 +86,7 @@ For automation, `--json` returns the same information as structured data. The ma
 - `usage`: explicit evidence records with timestamp, source, confidence, agent, and profile.
 - `summaries` / `installation_summaries`: aggregate and per-location usage status.
 - `profile_comparison`: installed and observed counts by profile.
+- `shared`: the same physical skill exposed through multiple agent/profile symlink paths.
 - `duplicates`: same-name, same-content, or similar-name groups.
 - `warnings`: malformed, inaccessible, or unsupported history diagnostics.
 
@@ -104,7 +106,7 @@ skilllens unused --days 30 --redact-paths
 skilllens duplicates --redact-paths
 ```
 
-`scan --json` includes `profiles`, `installations`, `usage`, aggregate `summaries`, per-installation summaries, `profile_comparison`, `duplicates`, and `warnings`. Usage evidence is counted only for explicit structured skill events or slash commands supported by an agent adapter.
+`scan --json` includes `profiles`, `installations`, `usage`, aggregate `summaries`, per-installation summaries, `profile_comparison`, `shared`, `duplicates`, and `warnings`. Usage evidence is counted only for explicit structured skill events or slash commands supported by an agent adapter.
 
 The default console scan is intentionally concise: it shows a summary card, profile comparison, the top observed skills, an unobserved count, duplicate groups, and diagnostics. Use `skilllens skills` when you need the complete installation list.
 

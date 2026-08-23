@@ -219,20 +219,22 @@ def duplicate_groups(result: ScanResult) -> list[dict[str, object]]:
 
     groups: list[dict[str, object]] = []
     for items in by_name.values():
-        if len(items) > 1:
+        representatives = _physical_representatives(items)
+        if len(representatives) > 1:
             groups.append({
                 "kind": "same-name",
-                "skill_names": sorted({item.skill_name for item in items}),
-                "content_hashes": sorted({item.content_hash for item in items if item.content_hash}),
-                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
+                "skill_names": sorted({item.skill_name for item in representatives}),
+                "content_hashes": sorted({item.content_hash for item in representatives if item.content_hash}),
+                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in representatives],
             })
     for content_hash, items in by_hash.items():
-        if len(items) > 1 and len({item.skill_name.casefold() for item in items}) > 1:
+        representatives = _physical_representatives(items)
+        if len(representatives) > 1 and len({item.skill_name.casefold() for item in representatives}) > 1:
             groups.append({
                 "kind": "same-content",
-                "skill_names": sorted({item.skill_name for item in items}),
+                "skill_names": sorted({item.skill_name for item in representatives}),
                 "content_hashes": [content_hash],
-                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
+                "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in representatives],
             })
     names = sorted(by_name)
     for index, left in enumerate(names):
@@ -241,13 +243,45 @@ def duplicate_groups(result: ScanResult) -> list[dict[str, object]]:
             right_key = right.replace("-", "").replace("_", "")
             if SequenceMatcher(None, left_key, right_key).ratio() < 0.9:
                 continue
-            items = by_name[left] + by_name[right]
+            items = _physical_representatives(by_name[left] + by_name[right])
+            if len(items) < 2 or len({item.skill_name.casefold() for item in items}) < 2:
+                continue
             groups.append({
                 "kind": "similar-name",
                 "skill_names": sorted({item.skill_name for item in items}),
                 "content_hashes": sorted({item.content_hash for item in items if item.content_hash}),
                 "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
             })
+    return sorted(groups, key=lambda item: (str(item["kind"]), str(item["skill_names"])))
+
+
+def _physical_key(item: SkillInstallation) -> str:
+    try:
+        return str(Path(item.path).resolve())
+    except OSError:
+        return item.path
+
+
+def _physical_representatives(items: list[SkillInstallation]) -> list[SkillInstallation]:
+    representatives: dict[str, SkillInstallation] = {}
+    for item in items:
+        representatives.setdefault(_physical_key(item), item)
+    return list(representatives.values())
+
+
+def shared_groups(result: ScanResult) -> list[dict[str, object]]:
+    by_physical: dict[str, list[SkillInstallation]] = defaultdict(list)
+    for item in result.installations:
+        by_physical[_physical_key(item)].append(item)
+    groups = [
+        {
+            "kind": "shared-location",
+            "skill_names": sorted({item.skill_name for item in items}),
+            "locations": [f"{item.agent}/{item.profile}:{item.path}" for item in items],
+        }
+        for items in by_physical.values()
+        if len(items) > 1
+    ]
     return sorted(groups, key=lambda item: (str(item["kind"]), str(item["skill_names"])))
 
 

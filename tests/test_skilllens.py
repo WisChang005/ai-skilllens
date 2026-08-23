@@ -10,7 +10,7 @@ from unittest.mock import patch
 from skilllens.cli import main
 from skilllens.models import ScanResult, SkillInstallation
 from skilllens.report import result_dict, terminal, write_csv
-from skilllens.scanner import duplicate_groups, scan, summaries, unused_summaries
+from skilllens.scanner import duplicate_groups, scan, shared_groups, summaries, unused_summaries
 
 
 class SkillLensTest(unittest.TestCase):
@@ -97,6 +97,59 @@ class SkillLensTest(unittest.TestCase):
                 code = main(["skill", "nonexistent", "--home", temporary])
             self.assertEqual(code, 1)
             self.assertIn("Skill not found: nonexistent", stderr.getvalue())
+
+    def test_symlinked_skill_roots_are_shared_not_duplicates(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            shared_root = home / "shared-skills"
+            self._skill(shared_root / "review", "Review", "1.0")
+            (home / ".codex").mkdir()
+            (home / ".claude").mkdir()
+            try:
+                (home / ".codex" / "skills").symlink_to(shared_root, target_is_directory=True)
+                (home / ".claude" / "skills").symlink_to(shared_root, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"symlink unavailable: {error}")
+
+            result = scan(home=home)
+            self.assertEqual(len(result.installations), 2)
+            self.assertEqual(duplicate_groups(result), [])
+            self.assertEqual(len(shared_groups(result)), 1)
+            self.assertEqual(shared_groups(result)[0]["kind"], "shared-location")
+            payload = result_dict(result, redact_paths=True, home=home)
+            self.assertNotIn(str(home), json.dumps(payload["shared"]))
+
+    def test_shared_target_and_independent_copy_stay_distinct(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            shared_root = home / "shared-skills"
+            self._skill(shared_root / "review", "Review", "1.0")
+            self._skill(home / ".antigravity" / "skills" / "review", "Review", "1.0")
+            (home / ".codex").mkdir()
+            (home / ".claude").mkdir()
+            (home / ".codex" / "skills").symlink_to(shared_root, target_is_directory=True)
+            (home / ".claude" / "skills").symlink_to(shared_root, target_is_directory=True)
+
+            result = scan(home=home)
+            self.assertEqual(len(shared_groups(result)), 1)
+            same_name = [item for item in duplicate_groups(result) if item["kind"] == "same-name"]
+            self.assertEqual(len(same_name), 1)
+            self.assertEqual(len(same_name[0]["locations"]), 2)
+
+    def test_leaf_symlink_aliases_do_not_create_similar_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            target = home / "shared" / "review"
+            target.mkdir(parents=True)
+            (target / "SKILL.md").write_text("# Review\n", encoding="utf-8")
+            (home / ".codex" / "skills").mkdir(parents=True)
+            (home / ".claude" / "skills").mkdir(parents=True)
+            (home / ".codex" / "skills" / "my-skill").symlink_to(target, target_is_directory=True)
+            (home / ".claude" / "skills" / "my_skill").symlink_to(target, target_is_directory=True)
+
+            result = scan(home=home)
+            self.assertEqual(duplicate_groups(result), [])
+            self.assertEqual(len(shared_groups(result)), 1)
 
     @staticmethod
     def _skill(path: Path, name: str, version: str) -> None:

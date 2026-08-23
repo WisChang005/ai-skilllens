@@ -9,7 +9,7 @@ from textwrap import wrap
 from typing import TextIO
 
 from .models import ScanResult
-from .scanner import duplicate_groups, installation_summaries, summaries
+from .scanner import duplicate_groups, installation_summaries, shared_groups, summaries
 
 _ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])/(?:[^\s'\"]+)")
 
@@ -115,6 +115,17 @@ def result_dict(
                 ],
             }
             for group in duplicate_groups(result)
+        ],
+        "shared": [
+            {
+                **group,
+                "locations": [
+                    f"{agent_profile}:{_display_path(path, redact_paths, home_path)}"
+                    for location in group["locations"]
+                    for agent_profile, path in [location.split(":", 1)]
+                ],
+            }
+            for group in shared_groups(result)
         ],
         "warnings": [_display_warning(warning, redact_paths, home_path) for warning in result.warnings],
     }
@@ -222,6 +233,7 @@ def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.Path
                 ("Installed skills", len(data["installations"])),
                 ("Observed calls", len(data["usage"])),
                 ("Observed skills", len(observed)),
+                ("Shared locations", len(data["shared"])),
                 ("Duplicates", len(data["duplicates"])),
                 ("Warnings", len(data["warnings"])),
             ],
@@ -264,6 +276,18 @@ def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.Path
             lines.append(f"  + {len(unobserved) - 12} more")
     else:
         lines.append("  Every installed skill has observed evidence.")
+
+    if data["shared"]:
+        lines.extend(["", "SHARED LOCATIONS"])
+        lines.append(_table(
+            ("Skills", "Locations"),
+            [
+                (", ".join(group["skill_names"]), len(group["locations"]))
+                for group in data["shared"][:8]
+            ],
+        ))
+        if len(data["shared"]) > 8:
+            lines.append(f"  + {len(data['shared']) - 8} more shared location(s)")
 
     if data["duplicates"]:
         lines.extend(["", "DUPLICATES"])
