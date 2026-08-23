@@ -103,8 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "unused":
         data = result_dict(result, args.redact_paths, args.home, days=args.days)
         for item in data["installation_summaries"]:
-            events = item["observed_calls"]
-            if item["status"].startswith("Not observed") or not events:
+            if item["status"].startswith("Not observed") or item["status"].startswith("Never observed"):
                 print(
                     f"{item['skill_name']}\t{item['agent']}/{item['profile']}\t"
                     f"{item['status']}\tconfidence={item['confidence']}\t{item['path']}"

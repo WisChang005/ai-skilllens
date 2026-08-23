@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from skilllens.cli import main
 from skilllens.models import ScanResult, SkillInstallation
-from skilllens.report import result_dict, terminal, write_csv
-from skilllens.scanner import duplicate_groups, scan, shared_groups, summaries, unused_summaries
+from skilllens.report import _display_warning, result_dict, terminal, write_csv
+from skilllens.scanner import duplicate_groups, installation_summaries, scan, shared_groups, summaries, unused_summaries
 
 
 class SkillLensTest(unittest.TestCase):
@@ -51,6 +51,8 @@ class SkillLensTest(unittest.TestCase):
             self.assertIn("SkillLens · local scan", console)
             self.assertIn("TOP OBSERVED SKILLS", console)
             self.assertIn("PROFILE", console)
+            self.assertIn("Installed records", console)
+            self.assertIn("Unique skills", console)
 
     def test_empty_profile_csv_and_warning_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -118,6 +120,23 @@ class SkillLensTest(unittest.TestCase):
             self.assertEqual(shared_groups(result)[0]["kind"], "shared-location")
             payload = result_dict(result, redact_paths=True, home=home)
             self.assertNotIn(str(home), json.dumps(payload["shared"]))
+
+            (home / ".claude" / "history.jsonl").write_text(
+                json.dumps({"timestamp": "2026-01-01T00:00:00Z", "display": "/review"}) + "\n",
+                encoding="utf-8",
+            )
+            result = scan(home=home)
+            summaries_by_profile = {(item.agent, item.profile): item for item in installation_summaries(result)}
+            self.assertEqual(summaries_by_profile[("claude", "default")].observed_calls, 1)
+            self.assertEqual(summaries_by_profile[("codex", "default")].observed_calls, 0)
+            self.assertEqual(summaries_by_profile[("codex", "default")].shared_observed_calls, 1)
+            self.assertEqual(summaries_by_profile[("codex", "default")].status, "Observed via shared location")
+
+    def test_windows_warning_paths_are_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            redacted = _display_warning(r"inaccessible C:\Users\alice\secret.txt", True, Path(temporary))
+            self.assertNotIn(r"C:\Users\alice", redacted)
+            self.assertIn("<redacted>", redacted)
 
     def test_shared_target_and_independent_copy_stay_distinct(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

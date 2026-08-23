@@ -57,6 +57,8 @@ class InstallationSummary:
     last_seen: str | None
     confidence: str
     status: str
+    shared_observed_calls: int = 0
+    shared_from: list[str] = field(default_factory=list)
 
 
 @dataclass

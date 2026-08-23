@@ -44,6 +44,24 @@ class AdapterFixtureTest(unittest.TestCase):
             self.assertEqual(result.usage[0].skill_name, "Code Reviewer")
             self.assertEqual(result.warnings, [])
 
+    def test_gemini_antigravity_roots_are_discovered(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            self._write_skill(home / ".gemini" / "config" / "skills" / "diagram", "diagram")
+            (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+            (home / ".gemini" / "antigravity-cli" / "history.jsonl").write_text("", encoding="utf-8")
+            (home / ".gemini" / "antigravity").mkdir(parents=True)
+
+            result = scan(home=home, agent="antigravity")
+            profiles = {(item.agent, item.profile) for item in result.profiles}
+            self.assertEqual(profiles, {("antigravity", "default"), ("antigravity", "cli"), ("antigravity", "ide")})
+            self.assertEqual([item.skill_name for item in result.installations], ["diagram"])
+
+    @staticmethod
+    def _write_skill(path: Path, name: str) -> None:
+        path.mkdir(parents=True)
+        (path / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
+
 
 if __name__ == "__main__":
     unittest.main()

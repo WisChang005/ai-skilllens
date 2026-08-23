@@ -39,17 +39,18 @@ The console report is a compact audit summary. The names and numbers below are i
 ╰──────────────────────────────────────────────────────────╯
 
 SUMMARY
-┌──────────────────┬───────┐
-│ Metric           │ Value │
-├──────────────────┼───────┤
-│ Profiles         │ 3     │
-│ Installed skills │ 42    │
-│ Observed calls   │ 18    │
-│ Observed skills  │ 7     │
-│ Shared locations │ 4     │
-│ Duplicates       │ 5     │
-│ Warnings         │ 0     │
-└──────────────────┴───────┘
+┌───────────────────┬───────┐
+│ Metric            │ Value │
+├───────────────────┼───────┤
+│ Profiles          │ 3     │
+│ Installed records │ 42    │
+│ Unique skills     │ 22    │
+│ Observed calls    │ 18    │
+│ Observed skills   │ 7     │
+│ Shared locations  │ 4     │
+│ Duplicates        │ 5     │
+│ Warnings          │ 0     │
+└───────────────────┴───────┘
 
 PROFILES
 ┌────────┬─────────┬────────┬───────┬──────────┐
@@ -68,7 +69,7 @@ TOP OBSERVED SKILLS
 └───┴──────────────────────┴───────┴────────────┘
 
 UNOBSERVED
-  35 skill(s) have no defensible usage evidence.
+  15 skill(s) have no defensible usage evidence.
 
 DUPLICATES
   same-name · docs · 2 locations
@@ -84,7 +85,7 @@ The key distinction is `Never observed (insufficient evidence)`: it means SkillL
 | Result | Meaning |
 | --- | --- |
 | `Profiles` | Agent/profile roots discovered on this machine. A profile can exist even when it has zero installed skills. |
-| `Installed skills` | Installation records, counted per agent/profile. The same physical skill may appear more than once when several agents expose it. |
+| `Installed records` | Installation records, counted per agent/profile. The same physical skill may appear more than once when several agents expose it. |
 | `Observed calls` | Count of defensible evidence records, not a guaranteed total of every real invocation. Natural-language or unrecorded activations are not counted. |
 | `Observed skills` | Number of unique installed skill names with at least one evidence record. |
 | `Shared locations` | One physical skill exposed through multiple paths, usually by symlink. These are aliases, not cleanup duplicates. |
@@ -96,6 +97,7 @@ The profile table separates `Skills` (installed records), `Calls` (evidence reco
 Usage status and confidence mean:
 
 - `Observed`: at least one explicit evidence record matched the installed skill.
+- `Observed via shared location`: this profile has no direct event, but the same physical skill has evidence from another profile.
 - `Observed recently`: evidence was seen within the `unused --days` window.
 - `Not observed in last N days`: the latest evidence is older than the requested window; it is a cleanup candidate, not an automatic deletion recommendation.
 - `Never observed (insufficient evidence)`: no reliable evidence was found, so usage is unknown.
@@ -115,7 +117,7 @@ For automation, `--json` returns the same information as structured data. The ma
 - `profiles`: detected agent/profile roots and platform information.
 - `installations`: skill names, locations, versions, metadata, and content hashes.
 - `usage`: explicit evidence records with timestamp, source, confidence, agent, and profile.
-- `summaries` / `installation_summaries`: aggregate and per-location usage status.
+- `summaries` / `installation_summaries`: aggregate and per-location usage status. Shared installations expose `shared_observed_calls` and `shared_from` so a peer agent's evidence is visible without inflating direct calls.
 - `profile_comparison`: installed and observed counts by profile.
 - `shared`: the same physical skill exposed through multiple agent/profile symlink paths.
 - `duplicates`: same-name, same-content, or similar-name groups.
@@ -139,7 +141,7 @@ skilllens duplicates --redact-paths
 
 `scan --json` includes `profiles`, `installations`, `usage`, aggregate `summaries`, per-installation summaries, `profile_comparison`, `shared`, `duplicates`, and `warnings`. Usage evidence is counted only for explicit structured skill events or slash commands supported by an agent adapter.
 
-The default console scan is intentionally concise: it shows a summary card, profile comparison, the top observed skills, an unobserved count, duplicate groups, and diagnostics. Use `skilllens skills` when you need the complete installation list.
+The default console scan is intentionally concise: it shows a summary card, profile comparison, the top observed skills, an unobserved count, shared locations, duplicate groups, and diagnostics. Use `skilllens skills` when you need the complete installation list.
 
 ## Commands
 

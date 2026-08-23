@@ -11,14 +11,14 @@ from typing import TextIO
 from .models import ScanResult
 from .scanner import duplicate_groups, installation_summaries, shared_groups, summaries
 
-_ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])/(?:[^\s'\"]+)")
+_ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])(?:[A-Za-z]:[\\/][^\s'\"]+|/(?:[^\s'\"]+))")
 
 
 def _display_path(path: str, redact: bool, home: Path) -> str:
     if not redact:
         return path
     try:
-        return "~/" + str(Path(path).resolve().relative_to(home.resolve()))
+        return "~/" + Path(path).resolve().relative_to(home.resolve()).as_posix()
     except (OSError, ValueError):
         return "<redacted>"
 
@@ -40,7 +40,7 @@ def _display_warning(warning: str, redact: bool, home: Path) -> str:
             relative = resolved.relative_to(home_resolved)
         except (OSError, ValueError):
             return "<redacted>" + suffix
-        return "~/" + str(relative) + suffix
+        return "~/" + relative.as_posix() + suffix
 
     return _ABSOLUTE_PATH_RE.sub(replace_path, warning)
 
@@ -167,10 +167,11 @@ def write_csv(result: ScanResult, destination: str | os.PathLike[str], **kwargs:
     with Path(destination).open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(
             stream,
-            fieldnames=("skill_name", "agent", "profile", "version", "content_hash", "path", "observed_calls", "confidence", "status"),
+            fieldnames=("skill_name", "agent", "profile", "version", "content_hash", "path", "observed_calls", "shared_observed_calls", "shared_from", "confidence", "status"),
         )
         writer.writeheader()
-        raw_summaries = installation_summaries(result)
+        days = kwargs.get("days")
+        raw_summaries = installation_summaries(result, days=days if isinstance(days, int) else None)
         by_key = {
             (item.skill_name.casefold(), item.agent, item.profile, item.path): item
             for item in raw_summaries
@@ -185,6 +186,8 @@ def write_csv(result: ScanResult, destination: str | os.PathLike[str], **kwargs:
                 "content_hash": item["content_hash"] or "",
                 "path": item["path"],
                 "observed_calls": summary.observed_calls,
+                "shared_observed_calls": summary.shared_observed_calls,
+                "shared_from": ",".join(summary.shared_from),
                 "confidence": summary.confidence,
                 "status": summary.status,
             })
@@ -230,7 +233,8 @@ def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.Path
             ("Metric", "Value"),
             [
                 ("Profiles", len(data["profiles"])),
-                ("Installed skills", len(data["installations"])),
+                ("Installed records", len(data["installations"])),
+                ("Unique skills", len(summaries)),
                 ("Observed calls", len(data["usage"])),
                 ("Observed skills", len(observed)),
                 ("Shared locations", len(data["shared"])),

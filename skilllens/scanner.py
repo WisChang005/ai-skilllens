@@ -20,6 +20,13 @@ _CONFIDENCE_ORDER = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
 
 
 def _profile_name(agent: str, root: Path) -> str:
+    if agent == "antigravity" and root.parent.name == ".gemini":
+        if root.name == "config":
+            return "default"
+        if root.name == "antigravity":
+            return "ide"
+        if root.name.startswith("antigravity-"):
+            return root.name.removeprefix("antigravity-") or "default"
     if root.name in {f".{agent}", agent} or (root.name == agent and root.parent.name == ".config"):
         return "default"
     return root.name.removeprefix(f".{agent}-") or "default"
@@ -27,19 +34,34 @@ def _profile_name(agent: str, root: Path) -> str:
 
 def _candidate_roots(home: Path, agent: str) -> list[Path]:
     if agent == "antigravity":
-        config_root = home / ".config" / "antigravity"
-        legacy_root = home / ".antigravity"
-        defaults = [config_root if config_root.is_dir() else legacy_root]
-        candidates = defaults + sorted(home.glob(".antigravity-*"))
+        gemini = home / ".gemini"
+        defaults = [
+            gemini / "config",
+            gemini / "antigravity-cli",
+            gemini / "antigravity",
+            home / ".config" / "antigravity",
+            home / ".antigravity",
+        ]
+        candidates = defaults + sorted(gemini.glob("antigravity-*")) + sorted(home.glob(".antigravity-*"))
     else:
         defaults = [home / f".{agent}"]
         candidates = defaults + sorted(home.glob(f".{agent}-*"))
-    return [
-        path
-        for path in candidates
-        if path.is_dir()
-        and (path in defaults or any((path / marker).exists() for marker in ("skills", "custom-skills", "history.jsonl", "sessions")))
-    ]
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for path in candidates:
+        if not path.is_dir():
+            continue
+        if path not in defaults and not any((path / marker).exists() for marker in ("skills", "custom-skills", "history.jsonl", "sessions", "conversations", "brain")):
+            continue
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        roots.append(path)
+    return roots
 
 
 def _skill_roots(root: Path) -> Iterable[Path]:
@@ -293,26 +315,44 @@ def installation_summaries(
     if days is not None and days < 0:
         raise ValueError("days must be non-negative")
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days) if days is not None else None
-    by_location: dict[tuple[str, str, str], list[UsageEvidence]] = defaultdict(list)
+    by_location: dict[tuple[str, str, str], list[SkillInstallation]] = defaultdict(list)
+    for installation in result.installations:
+        by_location[(installation.skill_name.casefold(), installation.agent, installation.profile)].append(installation)
+    physical_events: dict[str, list[UsageEvidence]] = defaultdict(list)
     for event in result.usage:
-        by_location[(event.skill_name.casefold(), event.agent, event.profile)].append(event)
+        for installation in by_location[(event.skill_name.casefold(), event.agent, event.profile)]:
+            physical_events[_physical_key(installation)].append(event)
 
     output: list[InstallationSummary] = []
     confidence_order = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
     for installation in result.installations:
+        all_events = physical_events[_physical_key(installation)]
         events = sorted(
-            by_location[(installation.skill_name.casefold(), installation.agent, installation.profile)],
+            [event for event in all_events if event.agent == installation.agent and event.profile == installation.profile],
             key=lambda item: item.timestamp,
         )
-        last_seen = events[-1].timestamp if events else None
+        shared_events = sorted(
+            [event for event in all_events if event.agent != installation.agent or event.profile != installation.profile],
+            key=lambda item: item.timestamp,
+        )
+        all_events = sorted(all_events, key=lambda item: item.timestamp)
+        last_seen = all_events[-1].timestamp if all_events else None
+        shared_from = sorted({f"{event.agent}/{event.profile}" for event in shared_events})
         status = "Never observed (insufficient evidence)"
-        if events:
-            status = "Observed"
+        if all_events:
+            status = "Observed" if events else "Observed via shared location"
             if cutoff is not None:
-                parsed = datetime.fromisoformat(last_seen)
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=timezone.utc)
-                status = f"Not observed in last {days} days" if parsed < cutoff else "Observed recently"
+                try:
+                    parsed = datetime.fromisoformat(last_seen)
+                except (TypeError, ValueError):
+                    parsed = None
+                if parsed is not None:
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=timezone.utc)
+                    if parsed < cutoff:
+                        status = f"Not observed in last {days} days" + (" (shared)" if not events else "")
+                    else:
+                        status = "Observed recently" + (" via shared location" if not events else "")
         output.append(
             InstallationSummary(
                 skill_name=installation.skill_name,
@@ -320,10 +360,12 @@ def installation_summaries(
                 agent=installation.agent,
                 profile=installation.profile,
                 observed_calls=len(events),
-                first_seen=events[0].timestamp if events else None,
+                first_seen=all_events[0].timestamp if all_events else None,
                 last_seen=last_seen,
-                confidence=max((event.confidence for event in events), key=lambda value: confidence_order.get(value, 0), default="UNKNOWN"),
+                confidence=max((event.confidence for event in all_events), key=lambda value: confidence_order.get(value, 0), default="UNKNOWN"),
                 status=status,
+                shared_observed_calls=len(shared_events),
+                shared_from=shared_from,
             )
         )
     return sorted(output, key=lambda item: (item.skill_name.casefold(), item.agent, item.profile))
