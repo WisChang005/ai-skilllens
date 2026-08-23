@@ -79,6 +79,37 @@ DIAGNOSTICS
 
 The key distinction is `Never observed (insufficient evidence)`: it means SkillLens found an installation but could not prove a historical invocation. It does not claim that the skill was never used.
 
+### How to read a scan
+
+| Result | Meaning |
+| --- | --- |
+| `Profiles` | Agent/profile roots discovered on this machine. A profile can exist even when it has zero installed skills. |
+| `Installed skills` | Installation records, counted per agent/profile. The same physical skill may appear more than once when several agents expose it. |
+| `Observed calls` | Count of defensible evidence records, not a guaranteed total of every real invocation. Natural-language or unrecorded activations are not counted. |
+| `Observed skills` | Number of unique installed skill names with at least one evidence record. |
+| `Shared locations` | One physical skill exposed through multiple paths, usually by symlink. These are aliases, not cleanup duplicates. |
+| `Duplicates` | Different physical installations that may be consolidated. Review the group kind before removing anything; SkillLens never deletes files. |
+| `Warnings` | Non-fatal parser or filesystem diagnostics, such as malformed history, unsupported schema, or inaccessible files. |
+
+The profile table separates `Skills` (installed records), `Calls` (evidence records), and `Observed` (unique skills with evidence). A profile can therefore have many installed skills and zero observed calls without implying that all of those skills are unused.
+
+Usage status and confidence mean:
+
+- `Observed`: at least one explicit evidence record matched the installed skill.
+- `Observed recently`: evidence was seen within the `unused --days` window.
+- `Not observed in last N days`: the latest evidence is older than the requested window; it is a cleanup candidate, not an automatic deletion recommendation.
+- `Never observed (insufficient evidence)`: no reliable evidence was found, so usage is unknown.
+- `HIGH`: structured skill invocation event; `MEDIUM`: explicit slash command; `UNKNOWN`: no reliable evidence.
+
+Duplicate groups are classified as:
+
+- `shared-location`: same physical skill reached through multiple agent/profile paths. It appears under `SHARED LOCATIONS`, not `DUPLICATES`.
+- `same-name`: different physical installations use the same normalized skill name.
+- `same-content`: different physical installations have the same content hash, which may indicate a copy that can drift later.
+- `similar-name`: different physical installations have very similar normalized names and should be reviewed manually.
+
+Because evidence is intentionally conservative, `Never observed` and `Not observed in last N days` should be treated as investigation signals. They are not proof that a skill was never used.
+
 For automation, `--json` returns the same information as structured data. The main fields are:
 
 - `profiles`: detected agent/profile roots and platform information.
