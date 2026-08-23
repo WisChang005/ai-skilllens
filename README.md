@@ -29,6 +29,65 @@ skilllens scan --agent claude --csv claude-report.csv --redact-paths
 
 The scan is local-only and read-only. `--offline` documents the no-network requirement and `--no-cache` is accepted for forward compatibility; v0.1 has no network client or cache.
 
+## Expected output
+
+The console report is a compact audit summary. The names and numbers below are illustrative; actual results depend on the agent profiles installed on the machine:
+
+```text
+╭──────────────────────────────────────────────────────────╮
+│ SkillLens · local scan                                   │
+╰──────────────────────────────────────────────────────────╯
+
+SUMMARY
+┌──────────────────┬───────┐
+│ Metric           │ Value │
+├──────────────────┼───────┤
+│ Profiles         │ 3     │
+│ Installed skills │ 42    │
+│ Observed calls   │ 18    │
+│ Observed skills  │ 7     │
+│ Duplicates       │ 5     │
+│ Warnings         │ 0     │
+└──────────────────┴───────┘
+
+PROFILES
+┌────────┬─────────┬────────┬───────┬──────────┐
+│ Agent  │ Profile │ Skills │ Calls │ Observed │
+├────────┼─────────┼────────┼───────┼──────────┤
+│ claude │ default │ 20     │ 18    │ 7        │
+│ codex  │ default │ 22     │ 0     │ 0        │
+└────────┴─────────┴────────┴───────┴──────────┘
+
+TOP OBSERVED SKILLS
+┌───┬──────────────────────┬───────┬────────────┐
+│ # │ Skill                │ Calls │ Confidence │
+├───┼──────────────────────┼───────┼────────────┤
+│ 1 │ code-review          │ 8     │ MEDIUM     │
+│ 2 │ docs                 │ 5     │ HIGH       │
+└───┴──────────────────────┴───────┴────────────┘
+
+UNOBSERVED
+  35 skill(s) have no defensible usage evidence.
+
+DUPLICATES
+  same-name · docs · 2 locations
+
+DIAGNOSTICS
+  ✓ No warnings
+```
+
+The key distinction is `Never observed (insufficient evidence)`: it means SkillLens found an installation but could not prove a historical invocation. It does not claim that the skill was never used.
+
+For automation, `--json` returns the same information as structured data. The main fields are:
+
+- `profiles`: detected agent/profile roots and platform information.
+- `installations`: skill names, locations, versions, metadata, and content hashes.
+- `usage`: explicit evidence records with timestamp, source, confidence, agent, and profile.
+- `summaries` / `installation_summaries`: aggregate and per-location usage status.
+- `profile_comparison`: installed and observed counts by profile.
+- `duplicates`: same-name, same-content, or similar-name groups.
+- `warnings`: malformed, inaccessible, or unsupported history diagnostics.
+
 Inspect profiles and usage evidence:
 
 ```bash
