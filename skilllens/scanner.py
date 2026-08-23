@@ -15,6 +15,8 @@ from .adapters import adapter_for
 from .models import AgentProfile, InstallationSummary, ScanResult, SkillInstallation, SkillSummary, UsageEvidence
 
 SUPPORTED_AGENTS = ("codex", "claude", "antigravity")
+MAX_SKILL_BYTES = 10 * 1024 * 1024
+_CONFIDENCE_ORDER = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
 
 
 def _profile_name(agent: str, root: Path) -> str:
@@ -25,7 +27,9 @@ def _profile_name(agent: str, root: Path) -> str:
 
 def _candidate_roots(home: Path, agent: str) -> list[Path]:
     if agent == "antigravity":
-        defaults = [home / ".antigravity", home / ".config" / "antigravity"]
+        config_root = home / ".config" / "antigravity"
+        legacy_root = home / ".antigravity"
+        defaults = [config_root if config_root.is_dir() else legacy_root]
         candidates = defaults + sorted(home.glob(".antigravity-*"))
     else:
         defaults = [home / f".{agent}"]
@@ -105,6 +109,9 @@ def _discover_skills(
                 continue
             skill_file = skill_dir / "SKILL.md"
             try:
+                if skill_file.stat().st_size > MAX_SKILL_BYTES:
+                    result.warnings.append(f"skill exceeds {MAX_SKILL_BYTES} bytes: {skill_file}")
+                    continue
                 data = skill_file.read_bytes()
             except OSError as exc:
                 result.warnings.append(f"inaccessible skill {skill_file}: {exc}")
@@ -126,9 +133,14 @@ def _discover_skills(
 
 def _discover_usage(profile: AgentProfile, result: ScanResult) -> None:
     known = {
-        item.skill_name.casefold(): item.skill_name
+        alias: item.skill_name
         for item in result.installations
         if item.agent == profile.agent and item.profile == profile.profile
+        for alias in {
+            item.skill_name.casefold(),
+            Path(item.path).name.casefold(),
+            item.skill_name.casefold().replace(" ", "-").replace("_", "-"),
+        }
     }
     if not known:
         return
@@ -182,11 +194,7 @@ def summaries(result: ScanResult) -> list[SkillSummary]:
     for key, items in installations.items():
         events = sorted(evidence.get(key, []), key=lambda item: item.timestamp)
         locations = [f"{item.agent}/{item.profile}:{item.path}" for item in items]
-        confidence = max(
-            (event.confidence for event in events),
-            key={"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}.get,
-            default="UNKNOWN",
-        )
+        confidence = max((event.confidence for event in events), key=lambda value: _CONFIDENCE_ORDER.get(value, 0), default="UNKNOWN")
         output.append(
             SkillSummary(
                 skill_name=items[0].skill_name,
@@ -280,7 +288,7 @@ def installation_summaries(
                 observed_calls=len(events),
                 first_seen=events[0].timestamp if events else None,
                 last_seen=last_seen,
-                confidence=max((event.confidence for event in events), key=confidence_order.get, default="UNKNOWN"),
+                confidence=max((event.confidence for event in events), key=lambda value: confidence_order.get(value, 0), default="UNKNOWN"),
                 status=status,
             )
         )
@@ -309,6 +317,4 @@ def unused_summaries(
             last_seen = last_seen.replace(tzinfo=timezone.utc)
         if last_seen < cutoff:
             output.append(replace(item, status=f"Not observed in last {days} days"))
-        else:
-            output.append(replace(item, status="Observed recently"))
     return output

@@ -11,6 +11,42 @@ python -m skilllens scan --json --redact-paths
 
 The package has no runtime dependencies, so it can also be installed with `pip install .` or run from a Git revision with `uvx`.
 
+## Usage
+
+Run the safe default scan:
+
+```bash
+skilllens scan --all
+```
+
+Use `--redact-paths` before sharing output. It keeps paths under the selected home as `~/...` and redacts paths outside it:
+
+```bash
+skilllens scan --all --redact-paths
+skilllens scan --all --json --redact-paths > report.json
+skilllens scan --agent claude --csv claude-report.csv --redact-paths
+```
+
+The scan is local-only and read-only. `--offline` documents the no-network requirement and `--no-cache` is accepted for forward compatibility; v0.1 has no network client or cache.
+
+Inspect profiles and usage evidence:
+
+```bash
+skilllens profiles --redact-paths
+skilllens skills --agent codex --redact-paths
+skilllens skill review --redact-paths
+skilllens doctor --redact-paths
+```
+
+Find cleanup candidates and duplicate installations. A skill with no defensible history is reported as `Never observed (insufficient evidence)` rather than `Never used`:
+
+```bash
+skilllens unused --days 30 --redact-paths
+skilllens duplicates --redact-paths
+```
+
+`scan --json` includes `profiles`, `installations`, `usage`, aggregate `summaries`, per-installation summaries, `profile_comparison`, `duplicates`, and `warnings`. Usage evidence is counted only for explicit structured skill events or slash commands supported by an agent adapter.
+
 ## Commands
 
 ```text
@@ -36,4 +72,10 @@ See [docs/format-notes.md](docs/format-notes.md) for supported local formats and
 
 ```bash
 python -m unittest discover -v
+```
+
+The CI workflow also builds a dependency-free wheel for Python 3.10 through 3.13. Release verification can run from a tagged Git revision:
+
+```bash
+uvx --from git+https://github.com/<org>/skilllens@v0.1.0 skilllens scan --all --redact-paths
 ```

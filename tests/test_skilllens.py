@@ -2,11 +2,15 @@ import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from skilllens.cli import main
-from skilllens.scanner import scan, summaries, unused_summaries
+from skilllens.models import ScanResult, SkillInstallation
+from skilllens.report import result_dict, write_csv
+from skilllens.scanner import duplicate_groups, scan, summaries, unused_summaries
 
 
 class SkillLensTest(unittest.TestCase):
@@ -43,6 +47,52 @@ class SkillLensTest(unittest.TestCase):
             self.assertEqual(len(payload["installations"]), 3)
             self.assertTrue(all(item["path"].startswith("~/") for item in payload["installations"]))
             self.assertEqual(payload["usage"][0]["source"], "~/.codex/history.jsonl")
+
+    def test_empty_profile_csv_and_warning_redaction(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            (home / ".codex").mkdir()
+            result = scan(home=home)
+            payload = result_dict(
+                ScanResult(
+                    profiles=result.profiles,
+                    warnings=[f"inaccessible {home}/private.txt", "inaccessible /outside/private.txt"],
+                ),
+                redact_paths=True,
+                home=home,
+            )
+            self.assertEqual(payload["profile_comparison"][0]["installed_skills"], 0)
+            rendered = json.dumps(payload)
+            self.assertNotIn(str(home), rendered)
+            self.assertNotIn("/outside/private.txt", rendered)
+            self.assertIn("<redacted>", rendered)
+
+            skill = home / ".codex" / "skills" / "one"
+            self._skill(skill, "One", "1.0")
+            result = scan(home=home)
+            csv_path = home / "report.csv"
+            write_csv(result, csv_path, redact_paths=True, home=home)
+            csv_text = csv_path.read_text(encoding="utf-8")
+            self.assertIn("skill_name,agent,profile", csv_text)
+            self.assertNotIn(str(home), csv_text)
+
+    def test_duplicate_group_kinds_and_missing_skill(self) -> None:
+        result = ScanResult(installations=[
+            SkillInstallation("Review", "/a/review", "codex", "default", content_hash="hash-a"),
+            SkillInstallation("Review", "/b/review", "codex", "company", content_hash="hash-b"),
+            SkillInstallation("Alpha", "/c/alpha", "claude", "default", content_hash="hash-c"),
+            SkillInstallation("Beta", "/d/beta", "claude", "default", content_hash="hash-c"),
+            SkillInstallation("review-tool", "/e/review-tool", "claude", "default", content_hash="hash-d"),
+            SkillInstallation("review_tool", "/f/review_tool", "claude", "default", content_hash="hash-e"),
+        ])
+        self.assertEqual({item["kind"] for item in duplicate_groups(result)}, {"same-name", "same-content", "similar-name"})
+
+        with tempfile.TemporaryDirectory() as temporary:
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                code = main(["skill", "nonexistent", "--home", temporary])
+            self.assertEqual(code, 1)
+            self.assertIn("Skill not found: nonexistent", stderr.getvalue())
 
     @staticmethod
     def _skill(path: Path, name: str, version: str) -> None:

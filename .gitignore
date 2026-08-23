@@ -5,3 +5,10 @@ build/
 dist/
 .venv/
 tmp/
+.coverage
+.pytest_cache/
+.mypy_cache/
+*.csv
+*.whl
+*.tar.gz
+.DS_Store

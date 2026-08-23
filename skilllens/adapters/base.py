@@ -9,7 +9,7 @@ from typing import Iterable
 
 from ..models import AgentProfile, UsageEvidence
 
-_COMMAND_RE = re.compile(r"^\s*/([A-Za-z0-9][A-Za-z0-9_-]*)\b")
+_COMMAND_RE = re.compile(r"^\s*/([A-Za-z0-9][A-Za-z0-9_-]*)(?:\s|$)")
 _EVENT_TYPES = {"skill", "skill_invocation", "skill_invoked", "skill_used"}
 
 
@@ -57,6 +57,9 @@ def _json_records(path: Path) -> tuple[Iterable[dict[str, object]], int]:
         return (), 1
     with stream:
         for line in stream:
+            line = line.strip()
+            if not line:
+                continue
             try:
                 value = json.loads(line)
             except json.JSONDecodeError:

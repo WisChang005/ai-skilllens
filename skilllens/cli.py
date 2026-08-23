@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         for item in data["profile_comparison"]:
             print(
                 f"{item['agent']}\t{item['profile']}\t{item['installed_skills']}\t"
-                f"{item['observed_calls']}\t{item['observed_skills']}\t{roots[(item['agent'], item['profile'])]}"
+                f"{item['observed_calls']}\t{item['observed_skills']}\t{roots.get((item['agent'], item['profile']), '<unknown>')}"
             )
         return 0
 

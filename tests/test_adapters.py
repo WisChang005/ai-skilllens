@@ -26,6 +26,24 @@ class AdapterFixtureTest(unittest.TestCase):
                 {"codex", "claude", "antigravity"},
             )
 
+    def test_command_boundary_and_directory_slug_alias(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            skill = home / ".codex" / "skills" / "code-reviewer"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: Code Reviewer\n---\n", encoding="utf-8")
+            (home / ".codex" / "history.jsonl").write_text(
+                "\n"
+                '{"ts":"2026-01-01T00:00:00Z","text":"/code-reviewer"}\n'
+                '{"ts":"2026-01-02T00:00:00Z","text":"/code-reviewer/notes.py"}\n',
+                encoding="utf-8",
+            )
+
+            result = scan(home=home)
+            self.assertEqual(len(result.usage), 1)
+            self.assertEqual(result.usage[0].skill_name, "Code Reviewer")
+            self.assertEqual(result.warnings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

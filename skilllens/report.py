@@ -3,12 +3,15 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from typing import TextIO
 
 from .models import ScanResult
 from .scanner import duplicate_groups, installation_summaries, summaries
+
+_ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])/(?:[^\s'\"]+)")
 
 
 def _display_path(path: str, redact: bool, home: Path) -> str:
@@ -23,10 +26,32 @@ def _display_path(path: str, redact: bool, home: Path) -> str:
 def _display_warning(warning: str, redact: bool, home: Path) -> str:
     if not redact:
         return warning
-    try:
-        return warning.replace(str(home.resolve()), "~")
-    except OSError:
-        return warning
+
+    home_resolved = home.resolve()
+
+    def replace_path(match: re.Match[str]) -> str:
+        token = match.group(0)
+        suffix = ""
+        while token and token[-1] in ".,;)]:":
+            suffix = token[-1] + suffix
+            token = token[:-1]
+        try:
+            resolved = Path(token).resolve()
+            relative = resolved.relative_to(home_resolved)
+        except (OSError, ValueError):
+            return "<redacted>" + suffix
+        return "~/" + str(relative) + suffix
+
+    return _ABSOLUTE_PATH_RE.sub(replace_path, warning)
+
+
+def _display_metadata(metadata: dict[str, object], redact: bool, home: Path) -> dict[str, object]:
+    if not redact:
+        return metadata
+    return {
+        key: _display_warning(value, True, home) if isinstance(value, str) else value
+        for key, value in metadata.items()
+    }
 
 
 def result_dict(
@@ -56,7 +81,7 @@ def result_dict(
                 "profile": item.profile,
                 "version": item.version,
                 "content_hash": item.content_hash,
-                "metadata": item.metadata,
+                "metadata": _display_metadata(item.metadata, redact_paths, home_path),
             }
             for item in result.installations
         ],
@@ -99,22 +124,25 @@ def _profile_comparison(result: ScanResult) -> list[dict[str, object]]:
     installed: dict[tuple[str, str], int] = {}
     calls: dict[tuple[str, str], int] = {}
     observed: dict[tuple[str, str], set[str]] = {}
+    keys = {(item.agent, item.profile) for item in result.profiles}
     for item in result.installations:
         key = (item.agent, item.profile)
+        keys.add(key)
         installed[key] = installed.get(key, 0) + 1
     for item in result.usage:
         key = (item.agent, item.profile)
+        keys.add(key)
         calls[key] = calls.get(key, 0) + 1
         observed.setdefault(key, set()).add(item.skill_name.casefold())
     return [
         {
             "agent": agent,
             "profile": profile,
-            "installed_skills": installed[(agent, profile)],
+            "installed_skills": installed.get((agent, profile), 0),
             "observed_calls": calls.get((agent, profile), 0),
             "observed_skills": len(observed.get((agent, profile), set())),
         }
-        for agent, profile in sorted(installed)
+        for agent, profile in sorted(keys)
     ]
 
 
@@ -131,12 +159,13 @@ def write_csv(result: ScanResult, destination: str | os.PathLike[str], **kwargs:
             fieldnames=("skill_name", "agent", "profile", "version", "content_hash", "path", "observed_calls", "confidence", "status"),
         )
         writer.writeheader()
+        raw_summaries = installation_summaries(result)
         by_key = {
-            (item["skill_name"].casefold(), item["agent"], item["profile"], item["path"]): item
-            for item in data["installation_summaries"]
+            (item.skill_name.casefold(), item.agent, item.profile, item.path): item
+            for item in raw_summaries
         }
-        for item in data["installations"]:
-            summary = by_key[(item["skill_name"].casefold(), item["agent"], item["profile"], item["path"])]
+        for raw_item, item in zip(result.installations, data["installations"]):
+            summary = by_key[(raw_item.skill_name.casefold(), raw_item.agent, raw_item.profile, raw_item.path)]
             writer.writerow({
                 "skill_name": item["skill_name"],
                 "agent": item["agent"],
@@ -144,9 +173,9 @@ def write_csv(result: ScanResult, destination: str | os.PathLike[str], **kwargs:
                 "version": item["version"] or "",
                 "content_hash": item["content_hash"] or "",
                 "path": item["path"],
-                "observed_calls": summary["observed_calls"],
-                "confidence": summary["confidence"],
-                "status": summary["status"],
+                "observed_calls": summary.observed_calls,
+                "confidence": summary.confidence,
+                "status": summary.status,
             })
 
 
