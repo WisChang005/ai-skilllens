@@ -14,12 +14,16 @@ from typing import Iterable
 from .adapters import adapter_for
 from .models import AgentProfile, InstallationSummary, ScanResult, SkillInstallation, SkillSummary, UsageEvidence
 
-SUPPORTED_AGENTS = ("codex", "claude", "antigravity")
+SUPPORTED_AGENTS = ("codex", "claude", "antigravity", "opencode")
 MAX_SKILL_BYTES = 10 * 1024 * 1024
 _CONFIDENCE_ORDER = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
 
 
 def _profile_name(agent: str, root: Path) -> str:
+    if agent == "opencode":
+        if root.name in {"opencode", ".opencode"}:
+            return "default"
+        return root.name.removeprefix("opencode-").removeprefix(".opencode-") or "default"
     if agent == "antigravity" and root.parent.name == ".gemini":
         if root.name == "config":
             return "default"
@@ -33,7 +37,12 @@ def _profile_name(agent: str, root: Path) -> str:
 
 
 def _candidate_roots(home: Path, agent: str) -> list[Path]:
-    if agent == "antigravity":
+    if agent == "opencode":
+        config_base = Path(os.environ.get("OPENCODE_CONFIG_HOME", os.environ.get("XDG_CONFIG_HOME", home / ".config"))).expanduser()
+        config_home = config_base if config_base.name == "opencode" else config_base / "opencode"
+        defaults = [config_home, home / ".opencode"]
+        candidates = defaults + sorted(config_home.glob("opencode-*")) + sorted(home.glob(".opencode-*"))
+    elif agent == "antigravity":
         gemini = home / ".gemini"
         defaults = [
             gemini / "config",
@@ -117,40 +126,50 @@ def _version(root: Path) -> str | None:
 
 
 def _discover_skills(
-    profile: AgentProfile, result: ScanResult
+    profile: AgentProfile, result: ScanResult, extra_skill_dirs: Iterable[Path] = ()
 ) -> None:
+    skill_dirs: list[Path] = []
     for skills_root in _skill_roots(Path(profile.root_path)):
         try:
-            entries = sorted(skills_root.iterdir())
+            skill_dirs.extend(entry for entry in sorted(skills_root.iterdir()) if entry.is_dir())
         except OSError as exc:
             result.warnings.append(f"inaccessible skills directory {skills_root}: {exc}")
             continue
+    skill_dirs.extend(extra_skill_dirs)
+    seen: set[Path] = set()
+    for skill_dir in skill_dirs:
+        try:
+            resolved = skill_dir.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
 
-        for skill_dir in entries:
-            if not skill_dir.is_dir() or not (skill_dir / "SKILL.md").is_file():
+        if not (skill_dir / "SKILL.md").is_file():
+            continue
+        skill_file = skill_dir / "SKILL.md"
+        try:
+            if skill_file.stat().st_size > MAX_SKILL_BYTES:
+                result.warnings.append(f"skill exceeds {MAX_SKILL_BYTES} bytes: {skill_file}")
                 continue
-            skill_file = skill_dir / "SKILL.md"
-            try:
-                if skill_file.stat().st_size > MAX_SKILL_BYTES:
-                    result.warnings.append(f"skill exceeds {MAX_SKILL_BYTES} bytes: {skill_file}")
-                    continue
-                data = skill_file.read_bytes()
-            except OSError as exc:
-                result.warnings.append(f"inaccessible skill {skill_file}: {exc}")
-                continue
+            data = skill_file.read_bytes()
+        except OSError as exc:
+            result.warnings.append(f"inaccessible skill {skill_file}: {exc}")
+            continue
 
-            metadata = _frontmatter(data)
-            result.installations.append(
-                SkillInstallation(
-                    skill_name=metadata.get("name") or skill_dir.name,
-                    path=str(skill_dir),
-                    agent=profile.agent,
-                    profile=profile.profile,
-                    version=metadata.get("version"),
-                    content_hash=hashlib.sha256(data).hexdigest()[:16],
-                    metadata=metadata,
-                )
+        metadata = _frontmatter(data)
+        result.installations.append(
+            SkillInstallation(
+                skill_name=metadata.get("name") or skill_dir.name,
+                path=str(skill_dir),
+                agent=profile.agent,
+                profile=profile.profile,
+                version=metadata.get("version"),
+                content_hash=hashlib.sha256(data).hexdigest()[:16],
+                metadata=metadata,
             )
+        )
 
 
 def _discover_usage(profile: AgentProfile, result: ScanResult) -> None:
@@ -197,7 +216,12 @@ def scan(
                 platform=platform.system().lower(),
             )
             result.profiles.append(agent_profile)
-            _discover_skills(agent_profile, result)
+            adapter = adapter_for(agent_name)
+            extra_skill_dirs: list[Path] = []
+            if hasattr(adapter, "discover_skill_dirs"):
+                extra_skill_dirs, discovery_warnings = adapter.discover_skill_dirs(agent_profile)
+                result.warnings.extend(discovery_warnings)
+            _discover_skills(agent_profile, result, extra_skill_dirs)
             _discover_usage(agent_profile, result)
 
     result.installations.sort(key=lambda item: (item.skill_name.casefold(), item.agent, item.profile))

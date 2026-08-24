@@ -1,3 +1,5 @@
+import json
+import sqlite3
 import shutil
 import tempfile
 import unittest
@@ -56,6 +58,44 @@ class AdapterFixtureTest(unittest.TestCase):
             profiles = {(item.agent, item.profile) for item in result.profiles}
             self.assertEqual(profiles, {("antigravity", "default"), ("antigravity", "cli"), ("antigravity", "ide")})
             self.assertEqual([item.skill_name for item in result.installations], ["diagram"])
+
+    def test_opencode_sqlite_skill_events_are_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            skill = home / "project" / ".opencode" / "skills" / "twg"
+            self._write_skill(skill, "twg")
+            (home / ".config" / "opencode").mkdir(parents=True)
+            database_dir = home / ".local" / "share" / "opencode"
+            database_dir.mkdir(parents=True)
+            database = database_dir / "opencode.db"
+            connection = sqlite3.connect(database)
+            connection.execute("CREATE TABLE part (session_id TEXT, time_created INTEGER, data TEXT)")
+            for index in (1, 2):
+                connection.execute(
+                    "INSERT INTO part VALUES (?, ?, ?)",
+                    (
+                        f"session-{index}",
+                        1760000000000 + index,
+                        json.dumps({
+                            "type": "tool",
+                            "tool": "skill",
+                            "callID": f"call-{index}",
+                            "state": {
+                                "input": {"name": "twg"},
+                                "metadata": {"name": "twg", "dir": str(skill)},
+                                "status": "completed",
+                            },
+                        }),
+                    ),
+                )
+            connection.commit()
+            connection.close()
+
+            result = scan(home=home, agent="opencode")
+            self.assertEqual({item.profile for item in result.profiles}, {"default"})
+            self.assertEqual([item.skill_name for item in result.installations], ["twg"])
+            self.assertEqual(len(result.usage), 2)
+            self.assertEqual({item.confidence for item in result.usage}, {"HIGH"})
 
     @staticmethod
     def _write_skill(path: Path, name: str) -> None:

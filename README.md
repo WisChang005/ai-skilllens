@@ -1,6 +1,6 @@
 # SkillLens
 
-SkillLens is a local-first, read-only inventory of installed coding-agent skills. It scans Codex, Claude, and Antigravity profile directories without uploading data or printing session bodies.
+SkillLens is a local-first, read-only inventory of installed coding-agent skills. It scans Codex, Claude, Antigravity, and OpenCode profile directories without uploading data or printing session bodies.
 
 ## Run
 
@@ -148,6 +148,7 @@ The default console scan is intentionally concise: it shows a summary card, prof
 ```text
 skilllens scan --all
 skilllens scan --agent codex
+skilllens scan --agent opencode
 skilllens scan --profile company
 skilllens skills
 skilllens profiles
@@ -160,7 +161,7 @@ skilllens scan --csv report.csv
 skilllens scan --offline --no-cache
 ```
 
-`skilllens profiles` includes installed-skill and observed-usage comparison by agent/profile. Version 0.1 inventories `SKILL.md` installations and content hashes, and records only explicit skill events or slash commands from supported history files. Missing or ambiguous history remains `Never observed (insufficient evidence)`.
+`skilllens profiles` includes installed-skill and observed-usage comparison by agent/profile. Version 0.1 inventories `SKILL.md` installations and content hashes, and records only explicit skill events or slash commands from supported history files, plus OpenCode's explicit `skill` tool parts in its local SQLite database. Missing or ambiguous history remains `Never observed (insufficient evidence)`.
 
 See [docs/format-notes.md](docs/format-notes.md) for supported local formats and [docs/threat-model.md](docs/threat-model.md) for privacy boundaries.
 
