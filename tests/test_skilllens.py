@@ -49,10 +49,13 @@ class SkillLensTest(unittest.TestCase):
             self.assertEqual(payload["usage"][0]["source"], "~/.codex/history.jsonl")
             console = terminal(result, redact_paths=True, home=home)
             self.assertIn("SkillLens · local scan", console)
-            self.assertIn("TOP OBSERVED SKILLS", console)
+            self.assertIn("📊 SUMMARY", console)
+            self.assertIn("🏆 TOP OBSERVED SKILLS", console)
             self.assertIn("PROFILE", console)
             self.assertIn("Installed records", console)
             self.assertIn("Unique skills", console)
+            self.assertNotIn("\033[", console)
+            self.assertIn("\033[", terminal(result, redact_paths=True, home=home, color=True))
 
     def test_empty_profile_csv_and_warning_redaction(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

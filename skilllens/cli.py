@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -56,6 +57,10 @@ def _scan(args: argparse.Namespace):
     return scan(home=args.home, agent=args.agent, profile=args.profile)
 
 
+def _color_enabled() -> bool:
+    return sys.stdout.isatty() and os.environ.get("NO_COLOR") is None and os.environ.get("TERM") != "dumb"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -73,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.json:
             write_json(result, sys.stdout, redact_paths=args.redact_paths, home=args.home)
         else:
-            print(terminal(result, args.redact_paths, args.home))
+            print(terminal(result, args.redact_paths, args.home, color=_color_enabled()))
         return 0
 
     if args.command == "skills":

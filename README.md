@@ -35,10 +35,10 @@ The console report is a compact audit summary. The names and numbers below are i
 
 ```text
 ╭──────────────────────────────────────────────────────────╮
-│ SkillLens · local scan                                   │
+│ 🔎 SkillLens · local scan                                │
 ╰──────────────────────────────────────────────────────────╯
 
-SUMMARY
+📊 SUMMARY
 ┌───────────────────┬───────┐
 │ Metric            │ Value │
 ├───────────────────┼───────┤
@@ -52,7 +52,7 @@ SUMMARY
 │ Warnings          │ 0     │
 └───────────────────┴───────┘
 
-PROFILES
+👥 PROFILES
 ┌────────┬─────────┬────────┬───────┬──────────┐
 │ Agent  │ Profile │ Skills │ Calls │ Observed │
 ├────────┼─────────┼────────┼───────┼──────────┤
@@ -60,7 +60,7 @@ PROFILES
 │ codex  │ default │ 22     │ 0     │ 0        │
 └────────┴─────────┴────────┴───────┴──────────┘
 
-TOP OBSERVED SKILLS
+🏆 TOP OBSERVED SKILLS
 ┌───┬──────────────────────┬───────┬────────────┐
 │ # │ Skill                │ Calls │ Confidence │
 ├───┼──────────────────────┼───────┼────────────┤
@@ -68,13 +68,13 @@ TOP OBSERVED SKILLS
 │ 2 │ docs                 │ 5     │ HIGH       │
 └───┴──────────────────────┴───────┴────────────┘
 
-UNOBSERVED
+💤 UNOBSERVED
   15 skill(s) have no defensible usage evidence.
 
-DUPLICATES
+⚠️  DUPLICATES
   same-name · docs · 2 locations
 
-DIAGNOSTICS
+🩺 DIAGNOSTICS
   ✓ No warnings
 ```
 
@@ -141,7 +141,7 @@ skilllens duplicates --redact-paths
 
 `scan --json` includes `profiles`, `installations`, `usage`, aggregate `summaries`, per-installation summaries, `profile_comparison`, `shared`, `duplicates`, and `warnings`. Usage evidence is counted only for explicit structured skill events or slash commands supported by an agent adapter.
 
-The default console scan is intentionally concise: it shows a summary card, profile comparison, the top observed skills, an unobserved count, shared locations, duplicate groups, and diagnostics. Use `skilllens skills` when you need the complete installation list.
+The default console scan is intentionally concise: it shows a summary card, profile comparison, the top observed skills, an unobserved count, shared locations, duplicate groups, and diagnostics. Interactive terminals add color; redirected output remains plain text, and `NO_COLOR=1` disables color. Use `skilllens skills` when you need the complete installation list.
 
 ## Commands
 

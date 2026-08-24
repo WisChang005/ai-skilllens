@@ -12,6 +12,11 @@ from .models import ScanResult
 from .scanner import duplicate_groups, installation_summaries, shared_groups, summaries
 
 _ABSOLUTE_PATH_RE = re.compile(r"(?<![\w])(?:[A-Za-z]:[\\/][^\s'\"]+|/(?:[^\s'\"]+))")
+_RESET = "\033[0m"
+
+
+def _style(text: str, code: str, enabled: bool) -> str:
+    return f"\033[{code}m{text}{_RESET}" if enabled else text
 
 
 def _display_path(path: str, redact: bool, home: Path) -> str:
@@ -193,26 +198,34 @@ def write_csv(result: ScanResult, destination: str | os.PathLike[str], **kwargs:
             })
 
 
-def _table(headers: tuple[str, ...], rows: list[tuple[object, ...]]) -> str:
+def _table(headers: tuple[str, ...], rows: list[tuple[object, ...]], color: bool = False) -> str:
     values = [headers, *rows]
     widths = [max(len(str(row[index])) for row in values) for index in range(len(headers))]
 
     def border(left: str, junction: str, right: str, fill: str = "─") -> str:
         return left + junction.join(fill * (width + 2) for width in widths) + right
 
-    def row(values: tuple[object, ...]) -> str:
-        return "│ " + " │ ".join(str(value).ljust(widths[index]) for index, value in enumerate(values)) + " │"
+    def row(values: tuple[object, ...], header: bool = False) -> str:
+        cells = [str(value).ljust(widths[index]) for index, value in enumerate(values)]
+        if header:
+            cells = [_style(cell, "1;37", color) for cell in cells]
+        return "│ " + " │ ".join(cells) + " │"
 
     return "\n".join([
         border("┌", "┬", "┐"),
-        row(headers),
+        row(headers, header=True),
         border("├", "┼", "┤"),
         *(row(tuple(item)) for item in rows),
         border("└", "┴", "┘"),
     ])
 
 
-def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.PathLike[str] | None = None) -> str:
+def terminal(
+    result: ScanResult,
+    redact_paths: bool = False,
+    home: str | os.PathLike[str] | None = None,
+    color: bool = False,
+) -> str:
     data = result_dict(result, redact_paths, home)
     summaries = data["summaries"]
     observed = sorted(
@@ -224,11 +237,11 @@ def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.Path
         key=str.casefold,
     )
     lines = [
-        "╭──────────────────────────────────────────────────────────╮",
-        "│ SkillLens · local scan                                   │",
-        "╰──────────────────────────────────────────────────────────╯",
+        _style("╭──────────────────────────────────────────────────────────╮", "36", color),
+        _style("│ 🔎 SkillLens · local scan                                │", "1;36", color),
+        _style("╰──────────────────────────────────────────────────────────╯", "36", color),
         "",
-        "SUMMARY",
+        _style("📊 SUMMARY", "1;36", color),
         _table(
             ("Metric", "Value"),
             [
@@ -240,38 +253,38 @@ def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.Path
                 ("Shared locations", len(data["shared"])),
                 ("Duplicates", len(data["duplicates"])),
                 ("Warnings", len(data["warnings"])),
-            ],
+            ], color,
         ),
     ]
 
     profiles = data["profile_comparison"]
-    lines.extend(["", "PROFILES"])
+    lines.extend(["", _style("👥 PROFILES", "1;34", color)])
     if profiles:
         lines.append(_table(
             ("Agent", "Profile", "Skills", "Calls", "Observed"),
             [
                 (item["agent"], item["profile"], item["installed_skills"], item["observed_calls"], item["observed_skills"])
                 for item in profiles
-            ],
+            ], color,
         ))
     else:
-        lines.append("  No supported profiles detected.")
+        lines.append(_style("  No supported profiles detected.", "2", color))
 
-    lines.extend(["", "TOP OBSERVED SKILLS"])
+    lines.extend(["", _style("🏆 TOP OBSERVED SKILLS", "1;32", color)])
     if observed:
         lines.append(_table(
             ("#", "Skill", "Calls", "Confidence"),
             [
                 (index, item["skill_name"], item["observed_calls"], item["confidence"])
                 for index, item in enumerate(observed[:10], 1)
-            ],
+            ], color,
         ))
         if len(observed) > 10:
             lines.append(f"  + {len(observed) - 10} more observed skill(s)")
     else:
-        lines.append("  No defensible usage evidence observed.")
+        lines.append(_style("  No defensible usage evidence observed.", "2", color))
 
-    lines.extend(["", "UNOBSERVED"])
+    lines.extend(["", _style("💤 UNOBSERVED", "1;33", color)])
     if unobserved:
         lines.append(f"  {len(unobserved)} skill(s) have no defensible usage evidence.")
         for chunk in wrap(", ".join(unobserved[:12]), width=88):
@@ -279,35 +292,35 @@ def terminal(result: ScanResult, redact_paths: bool = False, home: str | os.Path
         if len(unobserved) > 12:
             lines.append(f"  + {len(unobserved) - 12} more")
     else:
-        lines.append("  Every installed skill has observed evidence.")
+        lines.append(_style("  ✓ Every installed skill has observed evidence.", "32", color))
 
     if data["shared"]:
-        lines.extend(["", "SHARED LOCATIONS"])
+        lines.extend(["", _style("🔗 SHARED LOCATIONS", "1;36", color)])
         lines.append(_table(
             ("Skills", "Locations"),
             [
                 (", ".join(group["skill_names"]), len(group["locations"]))
                 for group in data["shared"][:8]
-            ],
+            ], color,
         ))
         if len(data["shared"]) > 8:
             lines.append(f"  + {len(data['shared']) - 8} more shared location(s)")
 
     if data["duplicates"]:
-        lines.extend(["", "DUPLICATES"])
+        lines.extend(["", _style("⚠️  DUPLICATES", "1;33", color)])
         lines.append(_table(
             ("Kind", "Skills", "Locations"),
             [
                 (group["kind"], ", ".join(group["skill_names"]), len(group["locations"]))
                 for group in data["duplicates"][:8]
-            ],
+            ], color,
         ))
         if len(data["duplicates"]) > 8:
             lines.append(f"  + {len(data['duplicates']) - 8} more duplicate group(s)")
 
-    lines.extend(["", "DIAGNOSTICS"])
+    lines.extend(["", _style("🩺 DIAGNOSTICS", "1;35", color)])
     if data["warnings"]:
-        lines.extend(f"  ! {warning}" for warning in data["warnings"])
+        lines.extend(_style(f"  ! {warning}", "31", color) for warning in data["warnings"])
     else:
-        lines.append("  ✓ No warnings")
+        lines.append(_style("  ✓ No warnings", "32", color))
     return "\n".join(lines)
