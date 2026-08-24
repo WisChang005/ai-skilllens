@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import shutil
 import tempfile
@@ -91,7 +92,15 @@ class AdapterFixtureTest(unittest.TestCase):
             connection.commit()
             connection.close()
 
-            result = scan(home=home, agent="opencode")
+            previous_config_home = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = str(home / "external-config")
+            try:
+                result = scan(home=home, agent="opencode")
+            finally:
+                if previous_config_home is None:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = previous_config_home
             self.assertEqual({item.profile for item in result.profiles}, {"default"})
             self.assertEqual([item.skill_name for item in result.installations], ["twg"])
             self.assertEqual(len(result.usage), 2)

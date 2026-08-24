@@ -36,9 +36,13 @@ def _profile_name(agent: str, root: Path) -> str:
     return root.name.removeprefix(f".{agent}-") or "default"
 
 
-def _candidate_roots(home: Path, agent: str) -> list[Path]:
+def _candidate_roots(home: Path, agent: str, *, use_environment: bool = True) -> list[Path]:
     if agent == "opencode":
-        config_base = Path(os.environ.get("OPENCODE_CONFIG_HOME", os.environ.get("XDG_CONFIG_HOME", home / ".config"))).expanduser()
+        config_base = (
+            Path(os.environ.get("OPENCODE_CONFIG_HOME", os.environ.get("XDG_CONFIG_HOME", home / ".config"))).expanduser()
+            if use_environment
+            else home / ".config"
+        )
         config_home = config_base if config_base.name == "opencode" else config_base / "opencode"
         defaults = [config_home, home / ".opencode"]
         candidates = defaults + sorted(config_home.glob("opencode-*")) + sorted(home.glob(".opencode-*"))
@@ -197,6 +201,7 @@ def scan(
     profile: str | None = None,
 ) -> ScanResult:
     """Inventory installed skills without reading session bodies or modifying files."""
+    explicit_home = home is not None
     home_path = Path(home or os.environ.get("HOME", Path.home())).expanduser()
     agents = (agent,) if agent else SUPPORTED_AGENTS
     result = ScanResult()
@@ -204,7 +209,7 @@ def scan(
     for agent_name in agents:
         if agent_name not in SUPPORTED_AGENTS:
             raise ValueError(f"unsupported agent: {agent_name}")
-        for root in _candidate_roots(home_path, agent_name):
+        for root in _candidate_roots(home_path, agent_name, use_environment=not explicit_home):
             profile_name = _profile_name(agent_name, root)
             if profile and profile_name != profile:
                 continue
